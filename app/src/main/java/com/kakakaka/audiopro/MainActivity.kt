@@ -1,30 +1,49 @@
 
 package com.kakakaka.audiopro
 
+import android.media.AudioManager
+import android.content.Context
 import android.os.Bundle
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
-import kotlin.math.roundToInt
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.text.style.TextOverflow
+import kotlin.math.*
+import kotlinx.coroutines.launch
 
 private val Bg = Color(0xFF09090D)
-private val Panel = Color(0xFF17171E)
-private val Red = Color(0xFFFF243D)
+private val Panel = Color(0xFF17171F)
+private val Red = Color(0xFFFF2442)
 private val White = Color(0xFFF5F5F7)
-private val Grey = Color(0xFF888894)
+private val Grey = Color(0xFF858591)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         window.statusBarColor = android.graphics.Color.rgb(9, 9, 13)
         window.navigationBarColor = android.graphics.Color.rgb(9, 9, 13)
 
@@ -38,26 +57,63 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AudioApp() {
+    val context = LocalContext.current
+
+    val engine = remember {
+        AudioEngine(context)
+    }
+
+    val audioManager = remember {
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+
+    var selectedTab by remember {
+        mutableStateOf("STUDIO")
+    }
+
     var bass by remember { mutableFloatStateOf(65f) }
-    var treble by remember { mutableFloatStateOf(55f) }
-    var volume by remember { mutableFloatStateOf(75f) }
+    var treble by remember { mutableFloatStateOf(50f) }
+    var volume by remember { mutableFloatStateOf(70f) }
 
     var eq by remember {
         mutableStateOf(List(10) { 0f })
     }
 
-    var selectedTab by remember { mutableStateOf("EQUALIZER") }
+    var tracks by remember {
+        mutableStateOf(listOf<Uri>())
+    }
+
+    var playing by remember {
+        mutableStateOf(false)
+    }
 
     var effects by remember {
         mutableStateOf(
             mapOf(
                 "BASS BOOST" to true,
-                "3D SURROUND" to false,
-                "REVERB" to false,
-                "VIRTUALIZER" to false,
-                "COMPRESSOR" to false
+                "3D VIRTUALIZER" to false
             )
         )
+    }
+
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            tracks = tracks + uris
+
+            uris.forEach { uri ->
+                engine.playTrack(uri)
+            }
+
+            playing = true
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            engine.release()
+        }
     }
 
     Surface(
@@ -70,6 +126,9 @@ fun AudioApp() {
                 .verticalScroll(rememberScrollState())
                 .padding(18.dp)
         ) {
+
+            // HEADER
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -79,151 +138,264 @@ fun AudioApp() {
                     Text(
                         "KAKAKAKA",
                         color = White,
-                        fontSize = 25.sp,
+                        fontSize = 27.sp,
                         fontWeight = FontWeight.Black
                     )
+
                     Text(
                         "AUDIO PRO",
                         color = Red,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
-                Text("●  AUDIO ENGINE",
-                    color = Red,
-                    fontSize = 11.sp)
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("● ONLINE", color = Red, fontSize = 11.sp)
+                    Text("VERSION 1.0", color = Grey, fontSize = 9.sp)
+                }
             }
 
             Spacer(Modifier.height(25.dp))
 
+            // NAVIGATION
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                listOf("EQUALIZER", "EFFECTS", "PLAYER").forEach { tab ->
+                listOf("STUDIO", "EFFECTS", "PLAYER").forEach { tab ->
+
                     Button(
                         onClick = { selectedTab = tab },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(5.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor =
                                 if (selectedTab == tab) Red else Panel
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
+                        )
                     ) {
-                        Text(tab, fontSize = 10.sp)
+                        Text(
+                            tab,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
 
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(24.dp))
 
             when (selectedTab) {
-                "EQUALIZER" -> {
+
+                // STUDIO
+
+                "STUDIO" -> {
+
                     SectionTitle("PRO EQUALIZER")
 
                     PanelBox {
+
                         Text(
-                            "10 BAND EQUALIZER",
+                            "10 BAND FREQUENCY CONTROL",
                             color = Grey,
-                            fontSize = 12.sp
+                            fontSize = 11.sp
                         )
 
-                        Spacer(Modifier.height(15.dp))
+                        Spacer(Modifier.height(12.dp))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            listOf(
-                                "31", "62", "125", "250", "500",
-                                "1K", "2K", "4K", "8K", "16K"
-                            ).forEachIndexed { index, label ->
-                                Column(
-                                    horizontalAlignment =
-                                        Alignment.CenterHorizontally
+                        val frequencies = listOf(
+                            "31 Hz", "62 Hz", "125 Hz",
+                            "250 Hz", "500 Hz", "1 kHz",
+                            "2 kHz", "4 kHz", "8 kHz", "16 kHz"
+                        )
+
+                        frequencies.forEachIndexed { index, frequency ->
+
+                            Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement =
+                                        Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        "${eq[index].roundToInt()}",
+                                        frequency,
                                         color = White,
-                                        fontSize = 9.sp
-                                    )
-
-                                    Slider(
-                                        value = eq[index],
-                                        onValueChange = { value ->
-                                            eq = eq.toMutableList().also {
-                                                it[index] = value
-                                            }
-                                        },
-                                        valueRange = -12f..12f,
-                                        modifier = Modifier
-                                            .height(155.dp)
-                                            .width(28.dp)
-                                            .offset(y = 5.dp)
-                                            .then(
-                                                Modifier
-                                            ),
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = Red,
-                                            activeTrackColor = Red,
-                                            inactiveTrackColor = Grey
-                                        )
+                                        fontSize = 11.sp
                                     )
 
                                     Text(
-                                        label,
-                                        color = Grey,
-                                        fontSize = 8.sp
+                                        "${eq[index].roundToInt()} dB",
+                                        color = Red,
+                                        fontSize = 11.sp
                                     )
                                 }
+
+                                Slider(
+                                    value = eq[index],
+                                    onValueChange = {
+                                        eq = eq.toMutableList().also {
+                                            it[index] = it
+                                        }
+
+                                        engine.setEqualizerBand(
+                                            index.toShort(),
+                                            (it * 100).roundToInt()
+                                        )
+                                    },
+                                    valueRange = -12f..12f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = Red,
+                                        activeTrackColor = Red,
+                                        inactiveTrackColor = Grey
+                                    )
+                                )
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(15.dp))
+                    Spacer(Modifier.height(22.dp))
 
-                    SectionTitle("SOUND CONTROL")
+                    SectionTitle("MASTER CONTROLS")
 
                     PanelBox {
-                        KnobControl("BASS BOOST", bass) {
-                            bass = it
-                        }
 
-                        KnobControl("TREBLE", treble) {
-                            treble = it
-                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement =
+                                Arrangement.SpaceEvenly
+                        ) {
 
-                        KnobControl("MASTER LEVEL", volume) {
-                            volume = it
+                            RotaryKnob(
+                                "BASS",
+                                bass
+                            ) {
+                                bass = it
+                                if (effects["BASS BOOST"] == true) {
+                                    engine.setBass((it * 10).roundToInt())
+                                }
+                            }
+
+                            RotaryKnob(
+                                "TREBLE",
+                                treble
+                            ) {
+                                treble = it
+                                engine.setEqualizerBand(
+                                    8,
+                                    ((it - 50f) * 30).roundToInt()
+                                )
+                            }
+
+                            RotaryKnob(
+                                "VOLUME",
+                                volume
+                            ) {
+                                volume = it
+
+                                val maxVolume =
+                                    audioManager.getStreamMaxVolume(
+                                        AudioManager.STREAM_MUSIC
+                                    )
+
+                                audioManager.setStreamVolume(
+                                    AudioManager.STREAM_MUSIC,
+                                    (maxVolume * it / 100f).roundToInt(),
+                                    0
+                                )
+                            }
                         }
+                    }
+
+                    Spacer(Modifier.height(18.dp))
+
+                    PanelBox {
+                        Text(
+                            "AUDIO STATUS",
+                            color = Red,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Text(
+                            "Output: Android audio system",
+                            color = White,
+                            fontSize = 12.sp
+                        )
+
+                        Text(
+                            "Bluetooth and speaker output depend on Android routing.",
+                            color = Grey,
+                            fontSize = 11.sp
+                        )
                     }
                 }
 
-                "EFFECTS" -> {
-                    SectionTitle("AUDIO EFFECTS")
+                // EFFECTS
 
-                    effects.forEach { (name, enabled) ->
-                        PanelBox {
+                "EFFECTS" -> {
+
+                    SectionTitle("AUDIO PROCESSOR")
+
+                    PanelBox {
+
+                        Text(
+                            "REAL-TIME EFFECTS",
+                            color = White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Spacer(Modifier.height(15.dp))
+
+                        effects.forEach { (name, enabled) ->
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement =
                                     Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment =
+                                    Alignment.CenterVertically
                             ) {
-                                Text(
-                                    name,
-                                    color = White,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Column {
+                                    Text(
+                                        name,
+                                        color = White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+
+                                    Text(
+                                        if (enabled) "ENABLED" else "DISABLED",
+                                        color = if (enabled) Red else Grey,
+                                        fontSize = 9.sp
+                                    )
+                                }
 
                                 Switch(
                                     checked = enabled,
-                                    onCheckedChange = {
-                                        effects = effects.toMutableMap()
-                                            .also { map ->
-                                                map[name] = it
+                                    onCheckedChange = { checked ->
+
+                                        effects = effects.toMutableMap().also {
+                                            it[name] = checked
+                                        }
+
+                                        when (name) {
+                                            "BASS BOOST" -> {
+                                                engine.setBass(
+                                                    if (checked) {
+                                                        (bass * 10).roundToInt()
+                                                    } else 0
+                                                )
                                             }
+
+                                            "3D VIRTUALIZER" -> {
+                                                engine.setVirtualizer(
+                                                    if (checked) 800 else 0
+                                                )
+                                            }
+                                        }
                                     },
                                     colors = SwitchDefaults.colors(
                                         checkedThumbColor = White,
@@ -231,106 +403,158 @@ fun AudioApp() {
                                     )
                                 )
                             }
-                        }
-                        Spacer(Modifier.height(9.dp))
-                    }
-                }
 
-                "PLAYER" -> {
-                    SectionTitle("MUSIC PLAYER")
+                            HorizontalDivider(
+                                color = Color(0xFF303039),
+                                modifier = Modifier.padding(vertical = 10.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(15.dp))
 
                     PanelBox {
                         Text(
-                            "YOUR MUSIC",
-                            color = White,
-                            fontSize = 20.sp,
+                            "EFFECT INFORMATION",
+                            color = Red,
                             fontWeight = FontWeight.Bold
                         )
 
-                        Spacer(Modifier.height(12.dp))
-
                         Text(
-                            "Музыкальный плеер будет подключён следующим этапом.",
-                            color = Grey
+                            "Effects use Android audio sessions. " +
+                            "Their availability and behavior depend on the device.",
+                            color = Grey,
+                            fontSize = 12.sp
                         )
-
-                        Spacer(Modifier.height(12.dp))
-
-                        Button(
-                            onClick = {},
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Red
-                            )
-                        ) {
-                            Text("ADD MUSIC")
-                        }
                     }
                 }
-            }
 
-            Spacer(Modifier.height(25.dp))
+                // PLAYER
 
-            Text(
-                "KKAKAKAKA AUDIO PRO • V1.0",
-                color = Grey,
-                fontSize = 10.sp,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
-        }
-    }
-}
+                "PLAYER" -> {
 
-@Composable
-fun SectionTitle(title: String) {
-    Text(
-        title,
-        color = Red,
-        fontWeight = FontWeight.Black,
-        fontSize = 16.sp,
-        modifier = Modifier.padding(bottom = 12.dp)
-    )
-}
+                    SectionTitle("MUSIC PLAYER")
 
-@Composable
-fun PanelBox(content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Panel, RoundedCornerShape(18.dp))
-            .border(1.dp, Color(0xFF303039), RoundedCornerShape(18.dp))
-            .padding(16.dp),
-        content = content
-    )
-}
+                    PanelBox {
 
-@Composable
-fun KnobControl(
-    name: String,
-    value: Float,
-    onValueChange: (Float) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 9.dp)
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(name, color = White, fontSize = 12.sp)
-            Text("${value.roundToInt()}%", color = Red)
-        }
+                        Text(
+                            "YOUR PLAYLIST",
+                            color = White,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Black
+                        )
 
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = 0f..100f,
-            colors = SliderDefaults.colors(
-                thumbColor = Red,
-                activeTrackColor = Red,
-                inactiveTrackColor = Grey
-            )
-        )
-    }
-}
+                        Text(
+                            "${tracks.size} TRACKS ADDED",
+                            color = Red,
+                            fontSize = 11.sp
+                        )
+
+                        Spacer(Modifier.height(16.dp))
+
+                        Button(
+                            onClick = {
+                                picker.launch(arrayOf("audio/*"))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Red
+                            ),
+                            shape = RoundedCornerShape(13.dp)
+                        ) {
+                            Text(
+                                "＋ ADD MUSIC",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Spacer(Modifier.height(15.dp))
+
+                        if (tracks.isEmpty()) {
+                            Text(
+                                "Your playlist is empty.\nAdd your first music files.",
+                                color = Grey,
+                                fontSize = 13.sp
+                            )
+                        }
+
+                        tracks.forEachIndexed { index, uri ->
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment =
+                                    Alignment.CenterVertically
+                            ) {
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .background(
+                                            Color(0xFF30202A),
+                                            RoundedCornerShape(10.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("♫", color = Red, fontSize = 22.sp)
+                                }
+
+                                Spacer(Modifier.width(10.dp))
+
+                                Column(
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        uri.lastPathSegment
+                                            ?: "Audio ${index + 1}",
+                                        color = White,
+                                        fontSize = 11.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+
+                                    Text(
+                                        "TRACK ${index + 1}",
+                                        color = Grey,
+                                        fontSize = 9.sp
+                                    )
+                                }
+
+                                Text("●", color = Red)
+                            }
+
+                            HorizontalDivider(color = Color(0xFF303039))
+                        }
+
+                        Spacer(Modifier.height(15.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement =
+                                Arrangement.SpaceEvenly
+                        ) {
+
+                            Button(
+                                onClick = {
+                                    engine.pauseAll()
+                                    playing = false
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Panel
+                                )
+                            ) {
+                                Text("PAUSE")
+                            }
+
+                            Button(
+                                onClick = {
+                                    engine.resumeAll()
+                                    playing = true
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Red
+                                )
+                            ) {
+                                Text("RESUME")
+                  
